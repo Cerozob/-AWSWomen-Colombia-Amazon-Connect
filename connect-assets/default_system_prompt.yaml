@@ -260,5 +260,3 @@ system: |
   </final-instructions>
 messages:
   - "{{$.conversationHistory}}"
-  - role: assistant
-    content: <message>

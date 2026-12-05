@@ -248,7 +248,7 @@ class ConnectDemoResources(Construct):
             "RecordingsBucket",
             encryption=s3.BucketEncryption.S3_MANAGED,
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
-            removal_policy=RemovalPolicy.RETAIN,
+            removal_policy=RemovalPolicy.DESTROY,
         )
 
         # KMS key for the Kinesis Video Stream (MEDIA_STREAMS requires an
@@ -588,7 +588,12 @@ class ConnectDemoResources(Construct):
         # the version resource ids forces a brand-new version each time the prompt
         # changes, so the running agent picks up edits. Same idea for the agent
         # version below (see agent_content_hash).
-        prompt_hash = hashlib.sha256(system_prompt_text.encode("utf-8")).hexdigest()[:12]
+        # The model id is hashed too: a model-only change must also publish a new
+        # version, because the version snapshots the model as well as the text.
+        prompt_model_id = "global.anthropic.claude-sonnet-5-5"
+        prompt_hash = hashlib.sha256(
+            f"{system_prompt_text}\n{prompt_model_id}".encode("utf-8")
+        ).hexdigest()[:12]
 
         ai_prompt = wisdom.CfnAIPrompt(
             self,
@@ -597,7 +602,7 @@ class ConnectDemoResources(Construct):
             name=f"demoprompt{suffix}",
             type="ORCHESTRATION",
             api_format="MESSAGES",
-            model_id="global.amazon.nova-2-lite-v1:0",
+            model_id=prompt_model_id,
             template_type="TEXT",
             template_configuration=wisdom.CfnAIPrompt.AIPromptTemplateConfigurationProperty(
                 text_full_ai_prompt_edit_template_configuration=wisdom.CfnAIPrompt.TextFullAIPromptEditTemplateConfigurationProperty(
@@ -1159,6 +1164,13 @@ class ConnectDemoResources(Construct):
             ],
         )
         ai_agent_security_profile.node.add_dependency(ai_agent)
+        # On destroy, CloudFormation tears resources down in reverse create order.
+        # Depending on the published version and the activation here forces both to
+        # be deleted BEFORE the security profile, so the profile is no longer
+        # referenced by any AI-agent entity when Connect deletes it — otherwise the
+        # delete is rejected with a 409 (GeneralServiceException).
+        ai_agent_security_profile.node.add_dependency(publish_ai_agent_version)
+        ai_agent_security_profile.node.add_dependency(activate_ai_agent)
 
         # The security profile id is the last segment of its ARN.
         security_profile_id = cdk.Fn.select(
